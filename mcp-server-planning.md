@@ -1,8 +1,17 @@
 # MCP Server Plan: Meal Browser and Order Requests
 
+This document plans an MCP server that connects an AI client to a meal browser and order API. The API and server have not been built yet.
+
+```text
+AI host -> MCP client -> MCP server -> Flask API -> TheMealDB (meals)
+                                              -> SQLite (orders)
+```
+
+For example, a user could search for pasta. The client would call a meal-search tool, show the results, and ask for confirmation before submitting an order request.
+
 ## Underlying API Selection
 
-This plan builds on the DoorDash-inspired meal browser from Module 4. It uses [TheMealDB](https://www.themealdb.com/api.php) to search for recipes and view meal details. An AI client could use its JSON results to help someone find a meal, explain its ingredients, and prepare an order request.
+The design builds on the DoorDash-inspired meal browser from Module 4. It uses [TheMealDB](https://www.themealdb.com/api.php) to search for recipes and view meal details. An AI client could use its JSON results to help someone find a meal, explain its ingredients, and prepare an order request.
 
 TheMealDB is the public, read-only source for this plan. The order API is a separate Flask service that would be created for the project; it would not place a real DoorDash order or change TheMealDB. Meal and order IDs identify resources. Each request includes the ID, search term, or order data needed for that operation, instead of requiring the server to remember a previous conversation. Order records can still be stored in a database between requests.
 
@@ -86,11 +95,13 @@ User asks the AI host to find a meal
     -> Host shows the results and asks which meal the user wants
 ```
 
-For an order, the host gathers and confirms the fields, then calls `create_order`. The MCP server checks the arguments and sends JSON to `POST /orders`; Flask checks and stores the order. The returned ID can be used to retrieve, replace, or delete it later. Each call supplies its own parameters instead of relying on a remembered conversation; saved orders remain in the database.
+For an order, the host gathers and confirms the fields, then calls `create_order`. The MCP server checks the arguments and sends JSON to `POST /orders`; Flask validates and stores it. Each call supplies its own parameters, while saved orders remain in the database.
 
 The MCP SDK handles JSON-RPC and builds an input schema from the tool's type annotations. The tool checks rules such as quantity and order type before calling Flask, which validates and authorizes the request again.
 
-An example of the planned retrieval tool is:
+### Example Tool
+
+This example shows the planned tool description, typed input, and asynchronous REST call:
 
 ```python
 from mcp.server.fastmcp import FastMCP
