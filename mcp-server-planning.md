@@ -1,10 +1,12 @@
 # MCP Server Plan: Meal Browser and Order Requests
 
+A planned MCP server that lets an AI client search meals and manage order requests through a Flask API.
+
 ## Underlying API Selection
 
-This plan builds on the DoorDash-inspired meal browser from Module 4. It uses [TheMealDB](https://www.themealdb.com/api.php) to search for recipes and view meal details. An AI client could use its JSON results to help someone find a meal, explain its ingredients, and prepare an order request.
+The DoorDash-inspired meal browser from Module 4 uses [TheMealDB](https://www.themealdb.com/api.php) to search for recipes and view meal details. The MCP server will make those results available to an AI client, which can help someone find a meal and prepare an order request.
 
-TheMealDB is the public, read-only source for this plan. The order API is a separate Flask service that would be created for the project; it would not place a real DoorDash order or change TheMealDB. Meal and order IDs identify resources. Each request includes the ID, search term, or order data needed for that operation, instead of requiring the server to remember a previous conversation. Order records can still be stored in a database between requests.
+TheMealDB provides the recipe data. A separate, planned Flask service will store order requests; it will not place real DoorDash orders or change TheMealDB. Meal and order IDs identify resources. Each REST request includes the information needed to handle it, so the server does not have to remember a previous conversation. Orders can still be saved in a database between requests.
 
 ### Extended REST Endpoint Mapping
 
@@ -21,11 +23,11 @@ The order API will validate requests and check that the caller may access the or
 
 ## MCP Capability Mapping
 
-The MCP server will sit between an AI client and the planned Flask API. MCP uses JSON-RPC messages to describe requests and responses. For local development, I will use **stdio**, where the client starts the MCP server as a process and exchanges messages through standard input and output. If the project later needs a remote server, Streamable HTTP could be considered with HTTPS and authentication.
+The MCP server sits between the AI client and the planned Flask API. It uses JSON-RPC for requests and responses. For local use, the client will start the server and communicate over **stdio** (standard input and output). A future remote version could use Streamable HTTP with HTTPS and authentication.
 
 ### Tools
 
-These functions will use `@mcp.tool()` and return structured results containing the requested data or a readable error. The SDK will use the Python parameter types and descriptions to generate each tool's input schema.
+Tools use `@mcp.tool()`. The SDK builds their input schemas from Python types and descriptions. Each tool returns a dictionary containing data, a confirmation, or an `error` message.
 
 The order fields used by `create_order` and `replace_order` are:
 
@@ -38,8 +40,6 @@ The order fields used by `create_order` and `replace_order` are:
 | `order_type` | Required text: `Pickup` or `Delivery`. |
 | `email` | Required text in an email format. |
 | `notes` | Optional text, up to 250 characters. |
-
-Each tool returns a Python dictionary: a successful result contains the requested data or confirmation, and an error result contains a readable `error` message.
 
 | Tool | Inputs | REST call and result |
 | --- | --- | --- |
@@ -54,14 +54,14 @@ The host should ask for confirmation before creating, replacing, or deleting an 
 
 ### Resources
 
-Resources use `@mcp.resource()` and provide data for the client to read rather than an action that changes an order.
+Resources use `@mcp.resource()` to give the client data to read.
 
 | Resource URI | Source |
 | --- | --- |
 | `meal://details/{meal_id}` | Read one meal through `GET /meals/{mealId}`. |
 | `meal://order-guide` | Read a project guide explaining order fields, quantity limits, and pickup or delivery choices. |
 
-The client can fill in the meal ID to read the resource. The server will fetch current details each time instead of caching them, avoiding stale results. The order guide is a local file. Both resources are read-only to the client.
+The client fills in a meal ID to request its details. The server fetches them each time to avoid stale cached results. The order guide is a local file. Both resources are read-only.
 
 ### Prompts
 
@@ -71,7 +71,7 @@ Prompt templates use `@mcp.prompt()`:
 - `prepare-order`: Ask for the chosen meal, customer name, quantity, pickup or delivery, email, and any notes. Summarize the information and request confirmation before suggesting `create_order`.
 - `change-order`: Ask for the order ID and the intended changes, retrieve the existing order, and request confirmation before a replacement or deletion.
 
-Prompts provide questions and instructions; the host and model decide whether to call a tool.
+The prompts provide instructions; the host and model decide whether to call a tool.
 
 ## Interaction Data Flow
 
@@ -88,7 +88,7 @@ User asks the AI host to find a meal
 
 For an order, the host gathers and confirms the fields, then calls `create_order`. The MCP server checks the arguments and sends JSON to `POST /orders`; Flask checks and stores the order. The returned ID can be used to retrieve, replace, or delete it later. Each call supplies its own parameters instead of relying on a remembered conversation; saved orders remain in the database.
 
-The MCP SDK handles JSON-RPC and builds an input schema from the tool's type annotations. The tool checks rules such as quantity and order type before calling Flask, which validates and authorizes the request again.
+The SDK checks the tool's input schema. The tool then checks rules such as quantity and order type before calling Flask, which validates and authorizes the request again.
 
 An example of the planned retrieval tool is:
 
@@ -117,7 +117,7 @@ async def search_meals(name: str) -> dict:
         return {"error": "The meal service could not be reached. Please try again later."}
 ```
 
-This example uses `httpx.AsyncClient` to wait for the API asynchronously and returns its JSON in a dictionary. A `500` produces a readable error; no matches produce an empty list. The error dictionary is a normal tool result and does not itself set MCP's `isError` flag.
+This example waits for the API asynchronously and returns its JSON in a dictionary. A `500` produces a readable error; no matches produce an empty list. The error dictionary is a normal tool result and does not itself set MCP's `isError` flag.
 
 ## Prompt Context and Parameter Extraction
 
