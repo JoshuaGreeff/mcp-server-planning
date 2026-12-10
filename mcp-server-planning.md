@@ -2,7 +2,7 @@
 
 ## Underlying API Selection
 
-This plan builds on the DoorDash-inspired meal browser from Module 4. It uses [TheMealDB](https://www.themealdb.com/api.php) to search for recipes and view meal details. The public API provides JSON with meal IDs, names, categories, ingredients, and instructions. An AI client could help a user find a meal, explain its ingredients, and prepare an order request using those results.
+This plan builds on the DoorDash-inspired meal browser from Module 4. It uses [TheMealDB](https://www.themealdb.com/api.php) to search for recipes and view meal details. An AI client could use its JSON results to help someone find a meal, explain its ingredients, and prepare an order request.
 
 TheMealDB is the public, read-only source for this plan. The order API is a separate Flask service that would be created for the project; it would not place a real DoorDash order or change TheMealDB. Meal and order IDs identify resources. Each request includes the ID, search term, or order data needed for that operation, instead of requiring the server to remember a previous conversation. Order records can still be stored in a database between requests.
 
@@ -17,7 +17,7 @@ TheMealDB is the public, read-only source for this plan. The order API is a sepa
 | `PUT /orders/{orderId}` | Replace an existing order request with all of its updated fields in JSON. |
 | `DELETE /orders/{orderId}` | Delete an existing order request and return `204 No Content`. |
 
-An order contains a meal ID and name, customer name, quantity from 1 to 10, pickup or delivery type, email, and optional notes of up to 250 characters. The order API will validate these fields on the server even when the client has already checked them. It will return `400` for invalid input and `404` for an unknown order. Each order operation will also check that the caller is allowed to access that order.
+The order API will validate requests and check that the caller may access the order. It will return `400` for invalid input and `404` for an unknown order.
 
 ## MCP Capability Mapping
 
@@ -45,12 +45,12 @@ Each tool returns a Python dictionary: a successful result contains the requeste
 | --- | --- | --- |
 | `search_meals` | `name`: text, at least two characters | `GET /meals?name=...`; returns a list of meal IDs, names, categories, and images. |
 | `get_meal` | `meal_id`: nonempty text | `GET /meals/{mealId}`; returns the meal details or a not-found message. |
-| `create_order` | `meal_id`, `meal_name`, `customer_name`, `quantity`, `order_type`, `email`, and optional `notes` | `POST /orders`; returns the created order ID and confirmation. |
+| `create_order` | Order fields above | `POST /orders`; returns the created order ID and confirmation. |
 | `get_order` | `order_id`: positive integer | `GET /orders/{orderId}`; returns the order or a not-found message. |
 | `replace_order` | `order_id` and the complete order fields above | `PUT /orders/{orderId}`; returns the updated order. |
 | `delete_order` | `order_id`: positive integer | `DELETE /orders/{orderId}`; returns a deletion confirmation or a not-found message. |
 
-The host should ask the user to confirm before creating, replacing, or deleting an order. The Flask API remains responsible for authentication, authorization, and validating the actual request. The MCP tool will not assume that a model's request is automatically authorized.
+The host should ask for confirmation before creating, replacing, or deleting an order. Flask will still authenticate and authorize the request.
 
 ### Resources
 
@@ -61,7 +61,7 @@ Resources use `@mcp.resource()` and provide data for the client to read rather t
 | `meal://details/{meal_id}` | Read one meal through `GET /meals/{mealId}`. |
 | `meal://order-guide` | Read a project guide explaining order fields, quantity limits, and pickup or delivery choices. |
 
-The meal details URI is a template. A client can find it and fill in a meal ID to read that meal. The order guide is a local file, while meal details come from the API. For the first version, the server will request current meal details each time instead of keeping a cache. That keeps the plan simple and avoids showing an old result if the recipe changes. The client can read the resource but cannot change the meal through it.
+The client can fill in the meal ID to read the resource. The server will fetch current details each time instead of caching them, avoiding stale results. The order guide is a local file. Both resources are read-only to the client.
 
 ### Prompts
 
@@ -71,7 +71,7 @@ Prompt templates use `@mcp.prompt()`:
 - `prepare-order`: Ask for the chosen meal, customer name, quantity, pickup or delivery, email, and any notes. Summarize the information and request confirmation before suggesting `create_order`.
 - `change-order`: Ask for the order ID and the intended changes, retrieve the existing order, and request confirmation before a replacement or deletion.
 
-Prompts provide reusable instructions and questions. They do not directly create or change records; the host and model decide whether to call a tool after collecting the required information.
+Prompts provide questions and instructions; the host and model decide whether to call a tool.
 
 ## Interaction Data Flow
 
@@ -86,9 +86,9 @@ User asks the AI host to find a meal
     -> Host shows the results and asks which meal the user wants
 ```
 
-For an order, the host gathers and confirms the order fields, then calls `create_order`. The MCP server validates the tool arguments and sends JSON to `POST /orders`; Flask validates the request again and stores it. The returned order ID lets the client request, replace, or delete the same order later. Every tool call includes its needed parameters, so it does not rely on remembered conversation state. The database retains orders; that persistent data is different from relying on a server-side conversation session.
+For an order, the host gathers and confirms the fields, then calls `create_order`. The MCP server checks the arguments and sends JSON to `POST /orders`; Flask checks and stores the order. The returned ID can be used to retrieve, replace, or delete it later. Each call supplies its own parameters instead of relying on a remembered conversation; saved orders remain in the database.
 
-The MCP SDK handles the JSON-RPC messages and uses the tool's type annotations to build its input schema. The server will also check business rules, such as the quantity range and allowed order types, before calling Flask. The Flask API enforces its own validation and authorization.
+The MCP SDK handles JSON-RPC and builds an input schema from the tool's type annotations. The tool checks rules such as quantity and order type before calling Flask, which validates and authorizes the request again.
 
 An example of the planned retrieval tool is:
 
@@ -117,13 +117,13 @@ async def search_meals(name: str) -> dict:
         return {"error": "The meal service could not be reached. Please try again later."}
 ```
 
-This is a planning example, not a running implementation. `httpx.AsyncClient` lets the server wait for the HTTP response without blocking other work. The tool puts the REST JSON into a dictionary the MCP SDK can return to the client. If the REST service returns `500`, the dictionary contains a readable error instead of a Python traceback. In this example the error is part of the normal tool result; the dictionary alone does not set MCP's `isError` flag. No matching meals return an empty list. The other tools will follow the same pattern, with checks and messages suited to each operation.
+This example uses `httpx.AsyncClient` to wait for the API asynchronously and returns its JSON in a dictionary. A `500` produces a readable error; no matches produce an empty list. The error dictionary is a normal tool result and does not itself set MCP's `isError` flag.
 
 ## Prompt Context and Parameter Extraction
 
-The `prepare-order` prompt will ask the user for any missing order fields and guide the model to summarize them before requesting approval. It will not invent a customer email, quantity, or order ID. The host sends the selected tool and its arguments to the MCP server; the prompt itself does not execute a REST call.
+The `prepare-order` prompt asks for missing fields and guides the model to summarize them for approval. It does not make a REST call; the host sends the selected tool and its arguments to the MCP server.
 
-The order tools will reject empty required values, invalid email formats, quantities outside 1–10, order types other than Pickup or Delivery, and notes over 250 characters. The SDK checks input types, and the tool checks these additional rules. For example, an invalid quantity should return a message such as `Quantity must be between 1 and 10`, so the model can ask the user for a correction. The Flask API will repeat the checks because it can also receive requests from other clients. Authentication credentials will be stored in configuration or environment variables, not embedded in prompts or source code.
+The tools will apply the order rules listed above. For example, an invalid quantity returns `Quantity must be between 1 and 10`, so the model can ask for a correction. Flask repeats the checks for requests from other clients. Credentials will be stored in configuration or environment variables, not in prompts or source code.
 
 ## Technology Stack
 
