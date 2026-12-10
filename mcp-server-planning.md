@@ -14,7 +14,7 @@ TheMealDB is the public, read-only source for this plan. The order API is a sepa
 | `GET /meals/{mealId}` | Planned Flask endpoint that retrieves one meal using TheMealDB's `lookup.php?i={mealId}`. |
 | `POST /orders` | Create an order request from JSON and return the new order and its ID with `201 Created`. |
 | `GET /orders/{orderId}` | Retrieve one saved order request. |
-| `PUT /orders/{orderId}` | Replace an existing order request with a complete, validated JSON representation. |
+| `PUT /orders/{orderId}` | Replace an existing order request with all of its updated fields in JSON. |
 | `DELETE /orders/{orderId}` | Delete an existing order request and return `204 No Content`. |
 
 An order contains a meal ID and name, customer name, quantity from 1 to 10, pickup or delivery type, email, and optional notes of up to 250 characters. The order API will validate these fields on the server even when the client has already checked them. It will return `400` for invalid input and `404` for an unknown order. Each order operation will also check that the caller is allowed to access that order.
@@ -26,6 +26,20 @@ The MCP server will sit between an AI client and the planned Flask API. MCP uses
 ### Tools
 
 These functions will use `@mcp.tool()` and return structured results containing the requested data or a readable error. The SDK will use the Python parameter types and descriptions to generate each tool's input schema.
+
+The order fields used by `create_order` and `replace_order` are:
+
+| Field | Type and rule |
+| --- | --- |
+| `meal_id` | Required, nonempty text identifying the selected meal. |
+| `meal_name` | Required, nonempty text. |
+| `customer_name` | Required, nonempty text. |
+| `quantity` | Required integer from 1 through 10. |
+| `order_type` | Required text: `Pickup` or `Delivery`. |
+| `email` | Required text in an email format. |
+| `notes` | Optional text, up to 250 characters. |
+
+Each tool returns a Python dictionary: a successful result contains the requested data or confirmation, and an error result contains a readable `error` message.
 
 | Tool | Inputs | REST call and result |
 | --- | --- | --- |
@@ -47,7 +61,7 @@ Resources use `@mcp.resource()` and provide data for the client to read rather t
 | `meal://details/{meal_id}` | Read one meal through `GET /meals/{mealId}`. |
 | `meal://order-guide` | Read a project guide explaining order fields, quantity limits, and pickup or delivery choices. |
 
-The meal details URI is a resource template: the client can discover the template and request a specific meal by filling in its ID. The guide is local project documentation, while meal details come from the API. The server may retrieve current data each time the meal resource is read; a resource is read-only to the client, but its contents can change at the source.
+The meal details URI is a template. A client can find it and fill in a meal ID to read that meal. The order guide is a local file, while meal details come from the API. For the first version, the server will request current meal details each time instead of keeping a cache. That keeps the plan simple and avoids showing an old result if the recipe changes. The client can read the resource but cannot change the meal through it.
 
 ### Prompts
 
@@ -103,7 +117,7 @@ async def search_meals(name: str) -> dict:
         return {"error": "The meal service could not be reached. Please try again later."}
 ```
 
-This is a planning example, not a running implementation. `httpx.AsyncClient` allows the server to wait for the HTTP response asynchronously. The tool maps the REST JSON into a dictionary the MCP SDK can return to the client. If the REST service returns `500`, the model receives a readable error instead of a Python traceback. No matching meals return an empty list. The other tools will follow the same pattern, with validation and errors suited to each operation.
+This is a planning example, not a running implementation. `httpx.AsyncClient` lets the server wait for the HTTP response without blocking other work. The tool puts the REST JSON into a dictionary the MCP SDK can return to the client. If the REST service returns `500`, the dictionary contains a readable error instead of a Python traceback. In this example the error is part of the normal tool result; the dictionary alone does not set MCP's `isError` flag. No matching meals return an empty list. The other tools will follow the same pattern, with checks and messages suited to each operation.
 
 ## Prompt Context and Parameter Extraction
 
